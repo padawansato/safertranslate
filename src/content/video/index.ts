@@ -8,6 +8,12 @@
 import { findCues, observePlaylists } from './cueSource';
 import { SubtitleOverlay } from './overlay';
 import { batchSizeHint, translateEach } from '@/services/translator';
+import { sessionMayTranslate } from '../pageTriggerGuard';
+
+/** translateEach, minus paid calls in a session the page started (pageTriggerGuard.ts). */
+async function guardedTranslate(texts: string[]): Promise<(string | null)[]> {
+  return (await sessionMayTranslate()) ? translateEach(texts) : texts.map(() => null);
+}
 
 const overlays = new Map<HTMLVideoElement, SubtitleOverlay>();
 const attaching = new WeakSet<HTMLVideoElement>();
@@ -21,7 +27,7 @@ async function attach(video: HTMLVideoElement): Promise<void> {
     if (cues.length === 0) return;
     const batchSize = await batchSizeHint();
     if (!domObserver) return; // stopped meanwhile
-    overlays.set(video, new SubtitleOverlay(video, cues, { batchSize, translate: translateEach }));
+    overlays.set(video, new SubtitleOverlay(video, cues, { batchSize, translate: guardedTranslate }));
     console.log(`[SaferTranslate] Subtitles attached (${cues.length} cues)`);
   } catch (error) {
     console.warn('[SaferTranslate] Failed to attach subtitles:', error);

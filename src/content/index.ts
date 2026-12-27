@@ -17,7 +17,7 @@ import { injectTranslation, removeAllTranslations, hasTranslations } from './dom
 import { runtime } from '@/lib/browser';
 import { runOnceInContentScript } from '@/lib/singletonContentScript';
 import { setupE2EHooks } from './e2e-hooks';
-import { pageTriggerAllowed } from './pageTriggerGuard';
+import { pageTriggerAllowed, sessionMayTranslate, setSessionPageStarted } from './pageTriggerGuard';
 import { startVideoSubtitles, stopVideoSubtitles, isVideoSubtitlesActive } from './video';
 import './styles.css';
 
@@ -88,6 +88,7 @@ runOnceInContentScript('__safertranslate_listener_v1', () => {
     (message: ExtensionMessage, _sender, sendResponse) => {
       if (message.type !== 'TRANSLATE_PAGE') return false;
 
+      setSessionPageStarted(false); // popup click: the user's own request
       handleTranslatePage(sendResponse);
 
       // return true — see rules/safari-messaging.md. Safari 17 drops
@@ -102,8 +103,10 @@ runOnceInContentScript('__safertranslate_listener_v1', () => {
   // A page can fire these, so paid providers are refused (pageTriggerGuard.ts).
   setupE2EHooks(window, () => {
     void pageTriggerAllowed().then((allowed) => {
-      if (allowed) handleTranslatePage(() => { /* no-op */ });
-      else console.warn('[SaferTranslate] Page-started translation refused for a paid provider');
+      if (allowed) {
+        setSessionPageStarted(true);
+        handleTranslatePage(() => { /* no-op */ });
+      } else console.warn('[SaferTranslate] Page-started translation refused for a paid provider');
     });
   });
 });
@@ -156,6 +159,7 @@ async function runTranslation(elements: { element: HTMLElement; text: string }[]
       await Promise.all(
         batch.map(async ({ element, text }) => {
           try {
+            if (!(await sessionMayTranslate())) throw new Error('paid provider refused for a page-started session');
             const result = await translate(text);
             if (result.translatedText && result.translatedText !== text) {
               injectTranslation(element, result.translatedText);

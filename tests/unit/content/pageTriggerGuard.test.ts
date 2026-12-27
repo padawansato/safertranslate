@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { pageTriggerAllowed } from '@/content/pageTriggerGuard';
+import { pageTriggerAllowed, sessionMayTranslate, setSessionPageStarted } from '@/content/pageTriggerGuard';
 
 const storageGet = chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>;
 
@@ -34,5 +34,26 @@ describe('pageTriggerAllowed', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     storageGet.mockRejectedValue(new Error('storage unavailable'));
     expect(await pageTriggerAllowed()).toBe(false);
+  });
+});
+
+describe('sessionMayTranslate', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    setSessionPageStarted(false);
+  });
+
+  it('stops a page-started session once the provider becomes a paid one', async () => {
+    setSessionPageStarted(true);
+    storageGet.mockResolvedValue({ settings: { provider: 'mymemory' } });
+    expect(await sessionMayTranslate()).toBe(true);
+    storageGet.mockResolvedValue({ settings: { provider: 'openrouter' } }); // switched mid-session
+    expect(await sessionMayTranslate()).toBe(false);
+  });
+
+  it('never blocks a session the user started from the popup', async () => {
+    storageGet.mockResolvedValue({ settings: { provider: 'openrouter' } });
+    expect(await sessionMayTranslate()).toBe(true);
+    expect(storageGet).not.toHaveBeenCalled();
   });
 });

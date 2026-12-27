@@ -15,6 +15,23 @@ import type { TranslationProviderType, TranslationSettings } from '@/services/ty
 export const E2E_ALLOW_PAID_FLAG = 'e2eAllowPaidProvider';
 const PAID_PROVIDERS: readonly TranslationProviderType[] = ['openrouter'];
 
+/** Whether the running translation session was started by the page. */
+let pageStarted = false;
+
+export function setSessionPageStarted(value: boolean): void {
+  pageStarted = value;
+}
+
+/**
+ * Checked before every translate call. A page-started session is re-checked
+ * each time, because the provider is read again at each call: without this,
+ * a session allowed under a free provider would go on (and start paying)
+ * after the user switches to a paid one.
+ */
+export async function sessionMayTranslate(): Promise<boolean> {
+  return pageStarted ? pageTriggerAllowed() : true;
+}
+
 export async function pageTriggerAllowed(): Promise<boolean> {
   try {
     const stored = await storage.local.get(['settings', E2E_ALLOW_PAID_FLAG]);
