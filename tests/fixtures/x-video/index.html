@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>X-style video fixture</title>
+  <style>
+    body { margin: 0; background: #000; color: #e7e9ea; font-family: sans-serif; }
+    #player { display: block; width: 408px; height: 270px; margin: 40px auto 0; background: #1b2a3a; }
+    p { max-width: 408px; margin: 16px auto; }
+  </style>
+</head>
+<body>
+  <!--
+    Reproduces how x.com delivers video captions, as observed on a real
+    iPhone (iOS 27.2.1 Safari, 2026-12-27):
+      - the <video> has no src and no text tracks (X drives it with its own player)
+      - the page itself requests the HLS master playlist, so it shows up in
+        Resource Timing
+      - captions are an HLS SUBTITLES rendition pointing at a WebVTT file
+        whose cues are wrapped in <X-word-ms>
+    There is no real media here, so the script below fires the media events
+    X's player would cause.
+  -->
+  <video id="player" playsinline></video>
+  <p>Watch the clip above.</p>
+  <script>
+    fetch('/x-video/pl/master.m3u8?tag=29&v=936');
+    const player = document.getElementById('player');
+    setInterval(() => {
+      player.dispatchEvent(new Event('playing'));
+      player.dispatchEvent(new Event('timeupdate'));
+    }, 250);
+  </script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:30.000
+<X-word-ms ms=500 index=1 character_ranges=0-5>Hello</X-word-ms>
+
+00:00:30.000 --> 00:00:60.000
+<X-word-ms ms=300,300,300 index=2 character_ranges=0-2,3-7,8-11>Is that a bot?</X-word-ms>
