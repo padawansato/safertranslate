@@ -157,6 +157,28 @@ describe('content script — message handling contract', () => {
     );
   });
 
+  it('second click turns video subtitles off even when no text was translated', async () => {
+    // A page with only a video: nothing is injected, so hasTranslations()
+    // stays false, but the subtitle observer is running.
+    const extractor = await import('@/content/textExtractor');
+    const domInjector = await import('@/content/domInjector');
+    const video = await import('@/content/video');
+    vi.mocked(extractor.extractTranslatableElements).mockReturnValue([]);
+
+    await loadContentScript();
+    const listener = getRegisteredListener();
+
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn());
+    expect(video.isVideoSubtitlesActive()).toBe(true);
+
+    const sendResponse = vi.fn();
+    listener({ type: 'TRANSLATE_PAGE' }, {}, sendResponse);
+
+    expect(video.isVideoSubtitlesActive()).toBe(false);
+    expect(domInjector.removeAllTranslations).toHaveBeenCalledTimes(1);
+    expect(sendResponse).toHaveBeenCalledWith({ type: 'TRANSLATION_STARTED', total: 0 });
+  });
+
   it('emits TRANSLATION_FAILED (not a deceptive COMPLETE 0件) when every element fails', async () => {
     const extractor = await import('@/content/textExtractor');
     const fakeElements = Array.from({ length: 3 }, (_, i) => ({

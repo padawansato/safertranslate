@@ -22,6 +22,8 @@ export class SubtitleOverlay {
   /** Cues that failed once are not retried — avoids hammering a rate-limited provider. */
   private readonly failed = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
+  /** Set by destroy(); queued translations must not run (or send text out) after it. */
+  private destroyed = false;
   private readonly onTick = (): void => this.render();
 
   constructor(
@@ -42,6 +44,7 @@ export class SubtitleOverlay {
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.video.removeEventListener('timeupdate', this.onTick);
     this.video.removeEventListener('seeked', this.onTick);
     window.removeEventListener('scroll', this.onTick);
@@ -50,6 +53,7 @@ export class SubtitleOverlay {
   }
 
   private render(): void {
+    if (this.destroyed) return;
     const time = this.video.currentTime;
     this.prefetch(time);
 
@@ -87,6 +91,7 @@ export class SubtitleOverlay {
 
       this.pending.add(cue.text);
       this.queue = this.queue.then(async () => {
+        if (this.destroyed) return;
         try {
           const result = await this.translateText(cue.text);
           if (result) this.cache.set(cue.text, result);
