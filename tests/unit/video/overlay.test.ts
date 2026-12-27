@@ -53,6 +53,24 @@ describe('SubtitleOverlay', () => {
     expect(box?.textContent).toBe('Hello');
   });
 
+  it('sends no queued cue to the translator after destroy', async () => {
+    const { overlay, translateText } = setup();
+    overlay.destroy(); // "off" clicked before the queue started draining
+    await overlay.whenIdle();
+    expect(translateText).not.toHaveBeenCalled();
+  });
+
+  it('stops translating the rest of the queue when destroyed mid-way', async () => {
+    const holder: { overlay?: SubtitleOverlay } = {};
+    const translateText = vi.fn(async (t: string) => {
+      holder.overlay?.destroy(); // destroyed while the first cue is in flight
+      return `ja:${t}`;
+    });
+    holder.overlay = setup(translateText).overlay;
+    await holder.overlay.whenIdle();
+    expect(translateText.mock.calls.map((c) => c[0])).toEqual(['Hello']);
+  });
+
   it('removes its element on destroy', () => {
     const { overlay } = setup();
     overlay.destroy();

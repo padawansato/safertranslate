@@ -17,7 +17,7 @@ import { injectTranslation, removeAllTranslations, hasTranslations } from './dom
 import { runtime } from '@/lib/browser';
 import { runOnceInContentScript } from '@/lib/singletonContentScript';
 import { setupE2EHooks } from './e2e-hooks';
-import { startVideoSubtitles, stopVideoSubtitles } from './video';
+import { startVideoSubtitles, stopVideoSubtitles, isVideoSubtitlesActive } from './video';
 import './styles.css';
 
 const BATCH_SIZE = 5;
@@ -33,7 +33,9 @@ type SendResponseFn = (response: ExtensionMessage) => void;
  */
 function handleTranslatePage(sendResponse: SendResponseFn): void {
   try {
-    if (hasTranslations()) {
+    // Either feature being on means this click is the "off" click — a page
+    // may have video subtitles running with no translated text at all.
+    if (hasTranslations() || isVideoSubtitlesActive()) {
       console.log('[SaferTranslate] Removing existing translations');
       removeAllTranslations();
       stopVideoSubtitles();
