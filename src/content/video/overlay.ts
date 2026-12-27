@@ -1,0 +1,109 @@
+/**
+ * Translated-subtitle overlay for a single <video>.
+ *
+ * The overlay is position:fixed and re-anchored to the video's bounding box,
+ * so it works without touching the host page's player DOM.
+ */
+
+import { translate } from '@/services/translator';
+import { findActiveCue, type Cue } from './vtt';
+
+const LOOKAHEAD_S = 20;
+const OVERLAY_CLASS = 'safertranslate-subtitle';
+
+type TranslateFn = (text: string) => Promise<string>;
+
+const defaultTranslate: TranslateFn = async (text) => (await translate(text)).translatedText;
+
+export class SubtitleOverlay {
+  private readonly box: HTMLDivElement;
+  private readonly cache = new Map<string, string>();
+  private readonly pending = new Set<string>();
+  /** Cues that failed once are not retried — avoids hammering a rate-limited provider. */
+  private readonly failed = new Set<string>();
+  private queue: Promise<void> = Promise.resolve();
+  private readonly onTick = (): void => this.render();
+
+  constructor(
+    private readonly video: HTMLVideoElement,
+    private readonly cues: readonly Cue[],
+    private readonly translateText: TranslateFn = defaultTranslate,
+  ) {
+    this.box = document.createElement('div');
+    this.box.className = OVERLAY_CLASS;
+    this.box.hidden = true;
+    document.body.appendChild(this.box);
+
+    video.addEventListener('timeupdate', this.onTick);
+    video.addEventListener('seeked', this.onTick);
+    window.addEventListener('scroll', this.onTick, { passive: true });
+    window.addEventListener('resize', this.onTick);
+    this.render();
+  }
+
+  destroy(): void {
+    this.video.removeEventListener('timeupdate', this.onTick);
+    this.video.removeEventListener('seeked', this.onTick);
+    window.removeEventListener('scroll', this.onTick);
+    window.removeEventListener('resize', this.onTick);
+    this.box.remove();
+  }
+
+  private render(): void {
+    const time = this.video.currentTime;
+    this.prefetch(time);
+
+    const cue = findActiveCue(this.cues, time);
+    const translated = cue ? this.cache.get(cue.text) : undefined;
+    if (!cue || !this.video.isConnected) {
+      this.box.hidden = true;
+      return;
+    }
+
+    // Show the original while the translation is still in flight.
+    this.box.textContent = translated ?? cue.text;
+    this.box.classList.toggle(`${OVERLAY_CLASS}--pending`, translated === undefined);
+    this.position();
+    this.box.hidden = false;
+  }
+
+  private position(): void {
+    const rect = this.video.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) {
+      this.box.hidden = true;
+      return;
+    }
+    this.box.style.left = `${rect.left + rect.width * 0.05}px`;
+    this.box.style.width = `${rect.width * 0.9}px`;
+    this.box.style.bottom = `${window.innerHeight - rect.bottom + rect.height * 0.12}px`;
+  }
+
+  /** Translate upcoming cues one at a time (providers are rate-limited). */
+  private prefetch(time: number): void {
+    for (const cue of this.cues) {
+      if (cue.end < time) continue;
+      if (cue.start > time + LOOKAHEAD_S) break;
+      if (this.cache.has(cue.text) || this.pending.has(cue.text) || this.failed.has(cue.text)) continue;
+
+      this.pending.add(cue.text);
+      this.queue = this.queue.then(async () => {
+        try {
+          const result = await this.translateText(cue.text);
+          if (result) this.cache.set(cue.text, result);
+          else this.failed.add(cue.text);
+        } catch (error) {
+          this.failed.add(cue.text);
+          console.warn('[SaferTranslate] Subtitle translation failed:', error);
+        } finally {
+          this.pending.delete(cue.text);
+          this.render();
+        }
+      });
+    }
+  }
+
+  /** Resolves when all queued translations have settled (tests). */
+  whenIdle(): Promise<void> {
+    return this.queue;
+  }
+}

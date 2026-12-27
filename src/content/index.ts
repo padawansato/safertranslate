@@ -17,6 +17,7 @@ import { injectTranslation, removeAllTranslations, hasTranslations } from './dom
 import { runtime } from '@/lib/browser';
 import { runOnceInContentScript } from '@/lib/singletonContentScript';
 import { setupE2EHooks } from './e2e-hooks';
+import { startVideoSubtitles, stopVideoSubtitles } from './video';
 import './styles.css';
 
 const BATCH_SIZE = 5;
@@ -35,6 +36,7 @@ function handleTranslatePage(sendResponse: SendResponseFn): void {
     if (hasTranslations()) {
       console.log('[SaferTranslate] Removing existing translations');
       removeAllTranslations();
+      stopVideoSubtitles();
       const ack: TranslationStartedMessage = { type: 'TRANSLATION_STARTED', total: 0 };
       sendResponse(ack);
       const complete: TranslationCompleteMessage = {
@@ -55,6 +57,7 @@ function handleTranslatePage(sendResponse: SendResponseFn): void {
     };
     sendResponse(ack);
 
+    startVideoSubtitles();
     void runTranslation(elements);
   } catch (error) {
     const startFailed: TranslationStartFailedMessage = {

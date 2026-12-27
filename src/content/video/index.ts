@@ -1,0 +1,65 @@
+/**
+ * Video subtitle translation — toggled together with page translation.
+ *
+ * Attaches a translated-subtitle overlay to every <video> that has subtitle
+ * data, including videos the page adds later (timelines, SPA navigation).
+ */
+
+import { findCues, observePlaylists } from './cueSource';
+import { SubtitleOverlay } from './overlay';
+
+const overlays = new Map<HTMLVideoElement, SubtitleOverlay>();
+const attaching = new WeakSet<HTMLVideoElement>();
+let domObserver: MutationObserver | undefined;
+
+async function attach(video: HTMLVideoElement): Promise<void> {
+  if (overlays.has(video) || attaching.has(video)) return;
+  attaching.add(video);
+  try {
+    const cues = await findCues(video);
+    if (cues.length === 0 || !domObserver) return; // nothing to show / stopped meanwhile
+    overlays.set(video, new SubtitleOverlay(video, cues));
+    console.log(`[SaferTranslate] Subtitles attached (${cues.length} cues)`);
+  } catch (error) {
+    console.warn('[SaferTranslate] Failed to attach subtitles:', error);
+  } finally {
+    attaching.delete(video);
+  }
+}
+
+function scan(): void {
+  for (const [video, overlay] of overlays) {
+    if (!video.isConnected) {
+      overlay.destroy();
+      overlays.delete(video);
+    }
+  }
+  document.querySelectorAll('video').forEach((video) => {
+    // Cues and duration are only known once metadata has loaded.
+    if (video.readyState >= 1) {
+      void attach(video);
+    } else {
+      video.addEventListener('loadedmetadata', () => void attach(video), { once: true });
+    }
+    video.addEventListener('playing', () => void attach(video), { once: true });
+  });
+}
+
+export function isVideoSubtitlesActive(): boolean {
+  return domObserver !== undefined;
+}
+
+export function startVideoSubtitles(): void {
+  if (domObserver) return;
+  observePlaylists();
+  domObserver = new MutationObserver(() => scan());
+  domObserver.observe(document.documentElement, { childList: true, subtree: true });
+  scan();
+}
+
+export function stopVideoSubtitles(): void {
+  domObserver?.disconnect();
+  domObserver = undefined;
+  overlays.forEach((overlay) => overlay.destroy());
+  overlays.clear();
+}

@@ -61,4 +61,4 @@ safari-extension/
 *.xcuserstate
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
-DerivedData/
+DerivedData/safari-extension-ios/

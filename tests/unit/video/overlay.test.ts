@@ -1,0 +1,61 @@
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { SubtitleOverlay } from '@/content/video/overlay';
+
+const CUES = [
+  { start: 0, end: 2, text: 'Hello' },
+  { start: 2, end: 4, text: 'World' },
+  { start: 100, end: 102, text: 'Far away' },
+];
+
+function setup(translateText = vi.fn(async (t: string) => `ja:${t}`)) {
+  const video = document.createElement('video');
+  document.body.appendChild(video);
+  video.getBoundingClientRect = () =>
+    ({ left: 0, top: 0, right: 320, bottom: 180, width: 320, height: 180 }) as DOMRect;
+  const overlay = new SubtitleOverlay(video, CUES, translateText);
+  const box = document.querySelector<HTMLElement>('.safertranslate-subtitle');
+  return { video, overlay, box, translateText };
+}
+
+describe('SubtitleOverlay', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('shows the original first, then the translation', async () => {
+    const { overlay, box } = setup();
+    expect(box?.hidden).toBe(false);
+    expect(box?.textContent).toBe('Hello');
+    await overlay.whenIdle();
+    expect(box?.textContent).toBe('ja:Hello');
+  });
+
+  it('only translates cues inside the lookahead window', async () => {
+    const { overlay, translateText } = setup();
+    await overlay.whenIdle();
+    expect(translateText.mock.calls.map((c) => c[0])).toEqual(['Hello', 'World']);
+  });
+
+  it('follows playback and hides between cues', async () => {
+    const { video, overlay, box } = setup();
+    await overlay.whenIdle();
+    video.currentTime = 3;
+    video.dispatchEvent(new Event('timeupdate'));
+    expect(box?.textContent).toBe('ja:World');
+    video.currentTime = 50;
+    video.dispatchEvent(new Event('timeupdate'));
+    expect(box?.hidden).toBe(true);
+  });
+
+  it('keeps showing the original when translation fails', async () => {
+    const { overlay, box } = setup(vi.fn(async (_t: string): Promise<string> => Promise.reject(new Error('rate limit'))));
+    await overlay.whenIdle();
+    expect(box?.textContent).toBe('Hello');
+  });
+
+  it('removes its element on destroy', () => {
+    const { overlay } = setup();
+    overlay.destroy();
+    expect(document.querySelector('.safertranslate-subtitle')).toBeNull();
+  });
+});
