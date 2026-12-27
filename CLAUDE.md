@@ -75,7 +75,7 @@ pluginkit -e use -i com.padawansato.SaferTranslate.Extension
 
 ### iOS シミュレータ（PoC）
 
-macOS 用 `safari-extension/` とは別の `safari-extension-ios/` に生成する。MyMemory は動作確認済み、local-llm は未対応。
+macOS 用 `safari-extension/` とは別の `safari-extension-ios/` に生成する。MyMemory での本文翻訳と動画字幕は動作確認済み、local-llm は未対応。OpenRouter は設定画面とキー未設定時のエラーまで確認済み（実キーでの翻訳は未確認）。
 
 1. `npm run build:safari`
 2. `mv safari-extension-ios ~/.Trash/safari-extension-ios-$(date +%s) 2>/dev/null` → `npm run safari:convert:ios`
@@ -84,6 +84,7 @@ macOS 用 `safari-extension/` とは別の `safari-extension-ios/` に生成す�
 5. シミュレータの 設定 → アプリ → Safari → 機能拡張 → SaferTranslate を ON、「すべてのウェブサイト」を「許可」（初回のみ。再インストールでは保持される）
 6. `npx serve tests/fixtures -p 3333` → `xcrun simctl openurl booted "http://localhost:3333/sample-page?safertranslate_test=1"`（`sample-page.html?...` は serve の 301 でクエリが落ちるので拡張子なしで開く）
 7. popup は Safari のページメニュー（アドレスバー左）→ SaferTranslate
+8. 動画字幕: `xcrun simctl openurl booted "http://localhost:3333/x-video/?safertranslate_test=1"` → 動画の上に「こんにちは」が出る。翻訳エンジンは MyMemory にしておく（OpenRouter 選択中はページ起点の開始が拒否されるため、URL フラグでは始まらない）
 
 ### Safari 固有の制約
 
@@ -131,6 +132,14 @@ macOS 用 `safari-extension/` とは別の `safari-extension-ios/` に生成す�
 - MyMemory: `https://api.mymemory.translated.net/get?q={text}&langpair=en|ja`
 - 無料、APIキー不要
 - レート制限: 1000語/日（匿名）
+
+### OpenRouter provider
+
+- API キーとモデルはポップアップで設定。`chrome.storage.local` の `openrouter` キーに保存（`settings` とは別）。
+- リクエストは必ず Background SW から送る（`src/background/openrouterRelay.ts`）。Content Script は `OPENROUTER_TRANSLATE` メッセージを送るだけで、キーを読まない。
+- 字幕は `translateEach()` で複数行を1リクエストにまとめる。本文翻訳は未対応（1要素1リクエスト）。
+- ページ起点の翻訳開始（E2E フック）は、有料 provider では `e2eAllowPaidProvider: true` を storage に入れない限り拒否する（`src/content/pageTriggerGuard.ts`）。Web ページが利用者のクレジットを使えないようにするため。
+- E2E: `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 npx playwright test tests/e2e/openrouter-subtitles.test.ts`（SW の通信を Playwright が差し替えるので、実 API・実キー不要）。
 
 ### test-stub provider
 

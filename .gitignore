@@ -63,3 +63,4 @@ safari-extension-ios/
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
 DerivedData/
+.probe/

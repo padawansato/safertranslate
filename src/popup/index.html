@@ -15,8 +15,17 @@
       <select id="provider-select">
         <option value="mymemory">MyMemory API</option>
         <option value="local-llm">ローカルLLM</option>
+        <option value="openrouter">OpenRouter</option>
       </select>
     </div>
+    <form id="openrouter-settings" class="openrouter-settings" hidden>
+      <label for="openrouter-key">API キー</label>
+      <input id="openrouter-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-...">
+      <label for="openrouter-model">モデル</label>
+      <input id="openrouter-model" type="text" autocomplete="off" spellcheck="false">
+      <button type="submit" class="openrouter-save">保存</button>
+      <p id="openrouter-note" class="openrouter-note"></p>
+    </form>
     <button id="translate-btn" class="translate-button">
       このページを翻訳
     </button>

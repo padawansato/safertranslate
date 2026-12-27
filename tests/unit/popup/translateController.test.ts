@@ -303,4 +303,77 @@ describe('translateController', () => {
     // No new state emissions after terminal state
     expect(ctx.states.length).toBe(stateCountBefore);
   });
+
+  // The popup stays open after a run (on iOS it is a sheet), so the button
+  // must work again: a second press is how the user turns translation off.
+  it('starts a new run when start() is called after done', async () => {
+    const ctx = makeDeps();
+    const controller = createTranslateController(ctx.deps);
+
+    const first = controller.start();
+    ctx.resolveSend({ type: 'TRANSLATION_STARTED', total: 1 });
+    await first;
+    controller.handleMessage({ type: 'TRANSLATION_COMPLETE', translatedCount: 1, elapsedMs: 100 });
+
+    const second = controller.start();
+    ctx.resolveSend({ type: 'TRANSLATION_STARTED', total: 0 });
+    await second;
+
+    expect(ctx.deps.sendMessage).toHaveBeenCalledTimes(2);
+    expect(ctx.states.map((s) => s.phase)).toEqual(['reaching', 'working', 'done', 'reaching', 'working']);
+  });
+
+  it('starts a new run when start() is called after error', async () => {
+    const ctx = makeDeps();
+    const controller = createTranslateController(ctx.deps);
+
+    const first = controller.start();
+    ctx.resolveSend({ type: 'TRANSLATION_STARTED', total: 1 });
+    await first;
+    controller.handleMessage({ type: 'TRANSLATION_FAILED', error: 'no key', phase: 'translate' });
+
+    const second = controller.start();
+    ctx.resolveSend({ type: 'TRANSLATION_STARTED', total: 1 });
+    await second;
+
+    expect(ctx.deps.sendMessage).toHaveBeenCalledTimes(2);
+    expect(ctx.states.map((s) => s.phase)).toEqual(['reaching', 'working', 'error', 'reaching', 'working']);
+  });
+
+  it('does not take a late response from a timed-out run as the ack of the next run', async () => {
+    const ctx = makeDeps();
+    const resolvers: ((value: unknown) => void)[] = [];
+    ctx.deps.sendMessage = vi.fn(() => new Promise<unknown>((resolve) => resolvers.push(resolve)));
+    const controller = createTranslateController(ctx.deps);
+
+    const first = controller.start();
+    const reachingTimer = Array.from(ctx.pending.values()).find((t) => t.ms === REACHING_TIMEOUT_MS)!;
+    ctx.fireTimer(reachingTimer.id); // first run: unreachable -> error
+
+    const second = controller.start();
+    resolvers[0]!({ type: 'TRANSLATION_STARTED', total: 99 }); // the first run answers late
+    await first;
+
+    expect(ctx.states.map((s) => s.phase)).toEqual(['reaching', 'error', 'reaching']);
+
+    resolvers[1]!({ type: 'TRANSLATION_STARTED', total: 2 });
+    await second;
+
+    const last = ctx.states[ctx.states.length - 1];
+    expect(last).toMatchObject({ phase: 'working', total: 2 });
+  });
+
+  it('ignores start() while a run is still in progress', async () => {
+    const ctx = makeDeps();
+    const controller = createTranslateController(ctx.deps);
+
+    const first = controller.start();
+    void controller.start(); // pressed again while reaching
+    ctx.resolveSend({ type: 'TRANSLATION_STARTED', total: 3 });
+    await first;
+    void controller.start(); // pressed again while working
+
+    expect(ctx.deps.sendMessage).toHaveBeenCalledTimes(1);
+    expect(ctx.states.map((s) => s.phase)).toEqual(['reaching', 'working']);
+  });
 });

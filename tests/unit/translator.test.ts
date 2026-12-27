@@ -32,7 +32,17 @@ vi.mock('@/services/providers/local-llm', () => ({
   },
 }));
 
-import { translate, translateBatch } from '@/services/translator';
+vi.mock('@/services/providers/openrouter', () => ({
+  openRouterProvider: {
+    name: 'openrouter',
+    translate: vi.fn(),
+    translateMany: vi.fn(),
+    isAvailable: vi.fn().mockResolvedValue(true),
+  },
+}));
+
+import { translate, translateBatch, translateEach, batchSizeHint } from '@/services/translator';
+import { openRouterProvider } from '@/services/providers/openrouter';
 import { getProvider } from '@/services/settings';
 import { myMemoryProvider } from '@/services/providers/mymemory';
 import { localLlmProvider } from '@/services/providers/local-llm';
@@ -113,6 +123,39 @@ describe('translator router', () => {
       expect(results).toHaveLength(2);
       expect(localLlmProvider.translate).toHaveBeenCalledTimes(2);
       expect(myMemoryProvider.translate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('translateEach', () => {
+    it('uses one translateMany call when the provider has it', async () => {
+      vi.mocked(getProvider).mockResolvedValue('openrouter');
+      vi.mocked(openRouterProvider.translateMany!).mockResolvedValue([
+        { translatedText: 'こんにちは', sourceText: 'Hello' },
+        { translatedText: '世界', sourceText: 'World' },
+      ]);
+
+      expect(await translateEach(['Hello', 'World'])).toEqual(['こんにちは', '世界']);
+      expect(openRouterProvider.translateMany).toHaveBeenCalledTimes(1);
+      expect(openRouterProvider.translate).not.toHaveBeenCalled();
+      expect(await batchSizeHint()).toBeGreaterThan(1);
+    });
+
+    it('returns null for every text when the batch call fails', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.mocked(getProvider).mockResolvedValue('openrouter');
+      vi.mocked(openRouterProvider.translateMany!).mockRejectedValue({ code: 'RATE_LIMITED', message: 'x' });
+
+      expect(await translateEach(['Hello', 'World'])).toEqual([null, null]);
+    });
+
+    it('goes text by text for other providers and isolates failures', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.mocked(myMemoryProvider.translate)
+        .mockRejectedValueOnce({ code: 'QUOTA_EXCEEDED', message: 'x' })
+        .mockResolvedValueOnce({ translatedText: '世界', sourceText: 'World' });
+
+      expect(await translateEach(['Hello', 'World'])).toEqual([null, '世界']);
+      expect(await batchSizeHint()).toBe(1);
     });
   });
 });

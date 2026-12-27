@@ -25,6 +25,9 @@
     "storage",
     "offscreen"
   ],
+  "host_permissions": [
+    "https://openrouter.ai/*"
+  ],
   "background": {
     "service_worker": "src/background/index.ts",
     "type": "module"

@@ -3,19 +3,26 @@
  * Dispatches translation requests to the configured provider
  */
 
-import type { TranslationRequest, TranslationResponse, TranslationProviderType } from './types';
+import type {
+  TranslationProvider,
+  TranslationRequest,
+  TranslationResponse,
+  TranslationProviderType,
+} from './types';
 import { getProvider } from './settings';
 import { myMemoryProvider } from './providers/mymemory';
 import { localLlmProvider } from './providers/local-llm';
 import { testStubProvider } from './providers/test-stub';
+import { openRouterProvider } from './providers/openrouter';
 
-const providers = {
+const providers: Record<TranslationProviderType, TranslationProvider> = {
   'mymemory': myMemoryProvider,
   'local-llm': localLlmProvider,
+  'openrouter': openRouterProvider,
   'test-stub': testStubProvider,
-} as const;
+};
 
-function getProviderInstance(name: TranslationProviderType) {
+function getProviderInstance(name: TranslationProviderType): TranslationProvider {
   return providers[name];
 }
 
@@ -46,6 +53,47 @@ export async function translateBatch(
     }
   }
 
+  return results;
+}
+
+/** Texts per translateEach call that suit the configured provider. */
+const MANY_BATCH_SIZE = 20;
+
+export async function batchSizeHint(): Promise<number> {
+  return getProviderInstance(await getProvider()).translateMany ? MANY_BATCH_SIZE : 1;
+}
+
+/**
+ * Translate each text, never throwing: a failed text comes back as null.
+ * Providers with translateMany get one round trip for the whole list (and
+ * lose it as a whole on failure); the others are called one text at a time.
+ */
+export async function translateEach(
+  texts: string[],
+  options?: Partial<TranslationRequest>,
+): Promise<(string | null)[]> {
+  if (texts.length === 0) return [];
+  const provider = getProviderInstance(await getProvider());
+
+  if (provider.translateMany) {
+    try {
+      const results = await provider.translateMany(texts, options);
+      return texts.map((_, i) => results[i]?.translatedText || null);
+    } catch (error) {
+      console.warn('[SaferTranslate] Batch translation failed:', error);
+      return texts.map(() => null);
+    }
+  }
+
+  const results: (string | null)[] = [];
+  for (const text of texts) {
+    try {
+      results.push((await provider.translate(text, options)).translatedText || null);
+    } catch (error) {
+      console.warn('[SaferTranslate] Translation failed:', error);
+      results.push(null);
+    }
+  }
   return results;
 }
 

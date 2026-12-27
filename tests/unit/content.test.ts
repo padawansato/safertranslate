@@ -12,6 +12,8 @@ import { chromeMock } from '../setup';
 // Mocks for content script dependencies.
 vi.mock('@/services/translator', () => ({
   translate: vi.fn(async (text: string) => ({ translatedText: `[ja] ${text}` })),
+  translateEach: vi.fn(async (texts: string[]) => texts.map((text) => `[ja] ${text}`)),
+  batchSizeHint: vi.fn(async () => 1),
 }));
 vi.mock('@/content/textExtractor', () => ({
   extractTranslatableElements: vi.fn(() => []),
@@ -107,6 +109,28 @@ describe('content script — message handling contract', () => {
     expect(result).toBe(true);
   });
 
+  it('stops the running translation loop when turned off', async () => {
+    const extractor = await import('@/content/textExtractor');
+    const domInjector = await import('@/content/domInjector');
+    const translator = await import('@/services/translator');
+    const fakeElements = Array.from({ length: 12 }, (_, i) => ({
+      element: document.createElement('p'),
+      text: `text ${i}`,
+    }));
+    vi.mocked(extractor.extractTranslatableElements).mockReturnValueOnce(fakeElements);
+
+    await loadContentScript();
+    const listener = getRegisteredListener();
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn()); // on: first batch of 5 goes out
+    await vi.waitFor(() => expect(translator.translate).toHaveBeenCalledTimes(5));
+
+    vi.mocked(domInjector.hasTranslations).mockReturnValueOnce(true);
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn()); // off, while 7 elements are still queued
+    await new Promise((resolve) => setTimeout(resolve, 500)); // longer than the batch delay
+
+    expect(translator.translate).toHaveBeenCalledTimes(5);
+  });
+
   it('returns false for unrelated messages so other listeners can handle them', async () => {
     await loadContentScript();
     const listener = getRegisteredListener();
@@ -157,6 +181,28 @@ describe('content script — message handling contract', () => {
     );
   });
 
+  it('second click turns video subtitles off even when no text was translated', async () => {
+    // A page with only a video: nothing is injected, so hasTranslations()
+    // stays false, but the subtitle observer is running.
+    const extractor = await import('@/content/textExtractor');
+    const domInjector = await import('@/content/domInjector');
+    const video = await import('@/content/video');
+    vi.mocked(extractor.extractTranslatableElements).mockReturnValue([]);
+
+    await loadContentScript();
+    const listener = getRegisteredListener();
+
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn());
+    expect(video.isVideoSubtitlesActive()).toBe(true);
+
+    const sendResponse = vi.fn();
+    listener({ type: 'TRANSLATE_PAGE' }, {}, sendResponse);
+
+    expect(video.isVideoSubtitlesActive()).toBe(false);
+    expect(domInjector.removeAllTranslations).toHaveBeenCalledTimes(1);
+    expect(sendResponse).toHaveBeenCalledWith({ type: 'TRANSLATION_STARTED', total: 0 });
+  });
+
   it('emits TRANSLATION_FAILED (not a deceptive COMPLETE 0件) when every element fails', async () => {
     const extractor = await import('@/content/textExtractor');
     const fakeElements = Array.from({ length: 3 }, (_, i) => ({
@@ -190,6 +236,63 @@ describe('content script — message handling contract', () => {
     // It must NOT report a success-looking COMPLETE when nothing translated.
     expect(chromeMock.runtime.sendMessage).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'TRANSLATION_COMPLETE' }),
+    );
+  });
+
+  it('starts translating again on the first click after every element failed', async () => {
+    // e.g. no API key yet: the user fixes the setting and presses the button
+    // again. That press must retry, not count as the "off" click.
+    const extractor = await import('@/content/textExtractor');
+    const translator = await import('@/services/translator');
+    const fakeElements = Array.from({ length: 3 }, (_, i) => ({
+      element: document.createElement('p'),
+      text: `text ${i}`,
+    }));
+    vi.mocked(extractor.extractTranslatableElements).mockReturnValue(fakeElements);
+    vi.mocked(translator.translate).mockRejectedValue({ code: 'OPENROUTER_NO_KEY', message: 'no key' });
+
+    await loadContentScript();
+    const listener = getRegisteredListener();
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn());
+    await vi.waitFor(() => {
+      expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'TRANSLATION_FAILED' }),
+      );
+    });
+
+    const sendResponse = vi.fn();
+    listener({ type: 'TRANSLATE_PAGE' }, {}, sendResponse);
+
+    expect(sendResponse).toHaveBeenCalledWith({ type: 'TRANSLATION_STARTED', total: 3 });
+  });
+
+  it('a run that was turned off and replaced cannot fail the newer run', async () => {
+    const extractor = await import('@/content/textExtractor');
+    const translator = await import('@/services/translator');
+    const video = await import('@/content/video');
+    const fakeElements = Array.from({ length: 3 }, (_, i) => ({
+      element: document.createElement('p'),
+      text: `text ${i}`,
+    }));
+    vi.mocked(extractor.extractTranslatableElements).mockReturnValue(fakeElements);
+    const rejectRequest: ((reason: unknown) => void)[] = [];
+    vi.mocked(translator.translate).mockImplementation(
+      () => new Promise((_, reject) => rejectRequest.push(reject)),
+    );
+
+    await loadContentScript();
+    const listener = getRegisteredListener();
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn()); // on: 3 requests go out and hang
+    await vi.waitFor(() => expect(translator.translate).toHaveBeenCalledTimes(3));
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn()); // off
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn()); // on again: a new run
+
+    rejectRequest.slice(0, 3).forEach((reject) => reject({ code: 'TIMEOUT', message: 'late' }));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // let the first run finish
+
+    expect(video.isVideoSubtitlesActive()).toBe(true);
+    expect(chromeMock.runtime.sendMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'TRANSLATION_FAILED' }),
     );
   });
 
