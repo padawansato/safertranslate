@@ -58,6 +58,7 @@ build/tmp/
 # Safari build & Xcode project
 dist-safari/
 safari-extension/
+safari-extension-ios/
 *.xcuserstate
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
