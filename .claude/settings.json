@@ -14,7 +14,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "file=$(jq -r '.tool_input.file_path' 2>/dev/null); if [[ \"$file\" =~ \\.(ts|tsx|js|jsx)$ ]]; then npx eslint --fix \"$file\" || true; fi"
+            "command": "file=$(jq -r '.tool_input.file_path' 2>/dev/null); case \"$file\" in *.ts|*.tsx|*.js|*.jsx) npx eslint --fix \"$file\" || true;; esac"
           }
         ]
       }
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "file=$(jq -r '.tool_input.file_path' 2>/dev/null); [[ \"$file\" =~ (package-lock\\.json|\\.env|dist/) ]] && exit 2 || exit 0"
+            "command": "file=$(jq -r '.tool_input.file_path' 2>/dev/null); case \"$file\" in *package-lock.json*|*.env*|*dist/*) exit 2;; esac; exit 0"
           }
         ]
       },
