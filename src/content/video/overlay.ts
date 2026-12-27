@@ -5,15 +5,24 @@
  * so it works without touching the host page's player DOM.
  */
 
-import { translate } from '@/services/translator';
+import { translateEach } from '@/services/translator';
 import { findActiveCue, type Cue } from './vtt';
 
 const LOOKAHEAD_S = 20;
 const OVERLAY_CLASS = 'safertranslate-subtitle';
 
-type TranslateFn = (text: string) => Promise<string>;
+/**
+ * How the overlay gets translations. `translate` returns one entry per input
+ * text, null where that text could not be translated. `batchSize` is how many
+ * cues go into one call: 1 for per-request providers (results appear one by
+ * one), more for providers that translate a list in a single round trip.
+ */
+export interface SubtitleTranslator {
+  batchSize: number;
+  translate(texts: string[]): Promise<(string | null)[]>;
+}
 
-const defaultTranslate: TranslateFn = async (text) => (await translate(text)).translatedText;
+const defaultTranslator: SubtitleTranslator = { batchSize: 1, translate: translateEach };
 
 export class SubtitleOverlay {
   private readonly box: HTMLDivElement;
@@ -29,7 +38,7 @@ export class SubtitleOverlay {
   constructor(
     private readonly video: HTMLVideoElement,
     private readonly cues: readonly Cue[],
-    private readonly translateText: TranslateFn = defaultTranslate,
+    private readonly translator: SubtitleTranslator = defaultTranslator,
   ) {
     this.box = document.createElement('div');
     this.box.className = OVERLAY_CLASS;
@@ -82,28 +91,39 @@ export class SubtitleOverlay {
     this.box.style.bottom = `${window.innerHeight - rect.bottom + rect.height * 0.12}px`;
   }
 
-  /** Translate upcoming cues one at a time (providers are rate-limited). */
+  /** Queue translation of the cues coming up, `batchSize` at a time. */
   private prefetch(time: number): void {
+    const wanted: string[] = [];
     for (const cue of this.cues) {
       if (cue.end < time) continue;
       if (cue.start > time + LOOKAHEAD_S) break;
       if (this.cache.has(cue.text) || this.pending.has(cue.text) || this.failed.has(cue.text)) continue;
-
       this.pending.add(cue.text);
-      this.queue = this.queue.then(async () => {
-        if (this.destroyed) return;
-        try {
-          const result = await this.translateText(cue.text);
-          if (result) this.cache.set(cue.text, result);
-          else this.failed.add(cue.text);
-        } catch (error) {
-          this.failed.add(cue.text);
-          console.warn('[SaferTranslate] Subtitle translation failed:', error);
-        } finally {
-          this.pending.delete(cue.text);
-          this.render();
-        }
+      wanted.push(cue.text);
+    }
+
+    const size = Math.max(1, this.translator.batchSize);
+    for (let i = 0; i < wanted.length; i += size) {
+      const batch = wanted.slice(i, i + size);
+      this.queue = this.queue.then(() => this.translateBatch(batch));
+    }
+  }
+
+  private async translateBatch(batch: string[]): Promise<void> {
+    if (this.destroyed) return;
+    try {
+      const results = await this.translator.translate(batch);
+      batch.forEach((text, i) => {
+        const result = results[i];
+        if (result) this.cache.set(text, result);
+        else this.failed.add(text);
       });
+    } catch (error) {
+      batch.forEach((text) => this.failed.add(text));
+      console.warn('[SaferTranslate] Subtitle translation failed:', error);
+    } finally {
+      batch.forEach((text) => this.pending.delete(text));
+      this.render();
     }
   }
 

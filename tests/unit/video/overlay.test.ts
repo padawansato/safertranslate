@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { SubtitleOverlay } from '@/content/video/overlay';
+import { SubtitleOverlay, type SubtitleTranslator } from '@/content/video/overlay';
 
 const CUES = [
   { start: 0, end: 2, text: 'Hello' },
@@ -7,12 +7,20 @@ const CUES = [
   { start: 100, end: 102, text: 'Far away' },
 ];
 
-function setup(translateText = vi.fn(async (t: string) => `ja:${t}`)) {
+/** One call per cue, a rejected call counting as a failed cue (per-request providers). */
+function perCue(translateText: (text: string) => Promise<string>): SubtitleTranslator {
+  return {
+    batchSize: 1,
+    translate: (texts) => Promise.all(texts.map((t) => translateText(t).catch(() => null))),
+  };
+}
+
+function setup(translateText = vi.fn(async (t: string) => `ja:${t}`), translator?: SubtitleTranslator) {
   const video = document.createElement('video');
   document.body.appendChild(video);
   video.getBoundingClientRect = () =>
     ({ left: 0, top: 0, right: 320, bottom: 180, width: 320, height: 180 }) as DOMRect;
-  const overlay = new SubtitleOverlay(video, CUES, translateText);
+  const overlay = new SubtitleOverlay(video, CUES, translator ?? perCue(translateText));
   const box = document.querySelector<HTMLElement>('.safertranslate-subtitle');
   return { video, overlay, box, translateText };
 }
@@ -69,6 +77,25 @@ describe('SubtitleOverlay', () => {
     holder.overlay = setup(translateText).overlay;
     await holder.overlay.whenIdle();
     expect(translateText.mock.calls.map((c) => c[0])).toEqual(['Hello']);
+  });
+
+  it('sends the upcoming cues in one call when the provider batches', async () => {
+    const translate = vi.fn(async (texts: string[]) => texts.map((t) => `ja:${t}`));
+    const { overlay, box } = setup(undefined, { batchSize: 20, translate });
+    await overlay.whenIdle();
+    expect(translate.mock.calls).toEqual([[['Hello', 'World']]]);
+    expect(box?.textContent).toBe('ja:Hello');
+  });
+
+  it('keeps the original for cues a batch could not translate', async () => {
+    const translate = vi.fn(async (): Promise<(string | null)[]> => [null, 'ja:World']);
+    const { video, overlay, box } = setup(undefined, { batchSize: 20, translate });
+    await overlay.whenIdle();
+    expect(box?.textContent).toBe('Hello');
+    video.currentTime = 3;
+    video.dispatchEvent(new Event('timeupdate'));
+    expect(box?.textContent).toBe('ja:World');
+    expect(translate).toHaveBeenCalledTimes(1); // failed cues are not retried
   });
 
   it('removes its element on destroy', () => {

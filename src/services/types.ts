@@ -22,11 +22,16 @@ export interface TranslationError {
 /**
  * Translation provider
  */
-export type TranslationProviderType = 'mymemory' | 'local-llm' | 'test-stub';
+export type TranslationProviderType = 'mymemory' | 'local-llm' | 'openrouter' | 'test-stub';
 
 export interface TranslationProvider {
   readonly name: TranslationProviderType;
   translate(text: string, options?: Partial<TranslationRequest>): Promise<TranslationResponse>;
+  /** Optional: translate several texts in one round trip, in order. */
+  translateMany?(
+    texts: string[],
+    options?: Partial<TranslationRequest>,
+  ): Promise<TranslationResponse[]>;
   isAvailable(): Promise<boolean>;
 }
 
@@ -49,7 +54,8 @@ export type MessageType =
   | 'OFFSCREEN_TRANSLATE'
   | 'OFFSCREEN_TRANSLATE_RESULT'
   | 'OFFSCREEN_MODEL_STATUS'
-  | 'OFFSCREEN_LOAD_MODEL';
+  | 'OFFSCREEN_LOAD_MODEL'
+  | 'OPENROUTER_TRANSLATE';
 
 export interface TranslatePageMessage {
   type: 'TRANSLATE_PAGE';
@@ -87,6 +93,18 @@ export interface OffscreenModelStatusMessage {
 export interface OffscreenLoadModelMessage {
   type: 'OFFSCREEN_LOAD_MODEL';
 }
+
+/** Content script → background: translate `texts` with OpenRouter. */
+export interface OpenRouterTranslateMessage {
+  type: 'OPENROUTER_TRANSLATE';
+  texts: string[];
+  sourceLang: string;
+  targetLang: string;
+}
+
+export type OpenRouterTranslateResponse =
+  | { translations: string[] }
+  | { error: TranslationError };
 
 /**
  * Content script → popup progress protocol.
@@ -139,4 +157,5 @@ export type ExtensionMessage =
   | OffscreenTranslateMessage
   | OffscreenTranslateResultMessage
   | OffscreenModelStatusMessage
-  | OffscreenLoadModelMessage;
+  | OffscreenLoadModelMessage
+  | OpenRouterTranslateMessage;

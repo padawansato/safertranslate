@@ -9,6 +9,7 @@ import type { TranslationProviderType } from '@/services/types';
 import { tabs, runtime } from '@/lib/browser';
 import { getSettings, saveSettings } from '@/services/settings';
 import { localLlmProvider } from '@/services/providers/local-llm';
+import { initOpenRouterSettings } from './openrouterSettings';
 import { MODEL_ID as LOCAL_LLM_MODEL } from '@/services/inference-engine';
 import { initBuildInfo } from './buildInfo';
 import { ensureContentScriptAndSendMessage, InjectorError } from '@/lib/contentScriptInjector';
@@ -82,7 +83,7 @@ function prefetchLocalLlmModel(): void {
   });
 }
 
-initProviderSelect();
+void initProviderSelect().then(() => initOpenRouterSettings(providerSelect));
 
 providerSelect.addEventListener('change', async () => {
   const provider = providerSelect.value as TranslationProviderType;
@@ -92,6 +93,9 @@ providerSelect.addEventListener('change', async () => {
     statusDiv.className = 'status loading';
     // Start the download immediately on selection, before the user clicks.
     prefetchLocalLlmModel();
+  } else if (provider === 'openrouter') {
+    statusDiv.textContent = '翻訳エンジン: OpenRouter';
+    statusDiv.className = 'status success';
   } else {
     statusDiv.textContent = '翻訳エンジン: MyMemory API';
     statusDiv.className = 'status success';

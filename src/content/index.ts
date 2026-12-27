@@ -17,6 +17,7 @@ import { injectTranslation, removeAllTranslations, hasTranslations } from './dom
 import { runtime } from '@/lib/browser';
 import { runOnceInContentScript } from '@/lib/singletonContentScript';
 import { setupE2EHooks } from './e2e-hooks';
+import { pageTriggerAllowed, sessionMayTranslate, type TranslationSession } from './pageTriggerGuard';
 import { startVideoSubtitles, stopVideoSubtitles, isVideoSubtitlesActive } from './video';
 import './styles.css';
 
@@ -25,18 +26,23 @@ const BATCH_DELAY_MS = 200;
 
 type SendResponseFn = (response: ExtensionMessage) => void;
 
+/** The session now running, if any (see pageTriggerGuard.ts). */
+let currentSession: TranslationSession | undefined;
+
 /**
  * Core TRANSLATE_PAGE handler, shared by the runtime message listener and
  * the E2E hooks. The second-click "remove translations" behavior and the
  * immediate TRANSLATION_STARTED ack both live here so hooks get identical
  * semantics to a popup click.
  */
-function handleTranslatePage(sendResponse: SendResponseFn): void {
+function handleTranslatePage(sendResponse: SendResponseFn, pageStarted: boolean): void {
   try {
     // Either feature being on means this click is the "off" click — a page
     // may have video subtitles running with no translated text at all.
     if (hasTranslations() || isVideoSubtitlesActive()) {
       console.log('[SaferTranslate] Removing existing translations');
+      if (currentSession) currentSession.cancelled = true; // stops its loops too
+      currentSession = undefined;
       removeAllTranslations();
       stopVideoSubtitles();
       const ack: TranslationStartedMessage = { type: 'TRANSLATION_STARTED', total: 0 };
@@ -59,8 +65,11 @@ function handleTranslatePage(sendResponse: SendResponseFn): void {
     };
     sendResponse(ack);
 
-    startVideoSubtitles();
-    void runTranslation(elements);
+    if (currentSession) currentSession.cancelled = true;
+    const session: TranslationSession = { pageStarted, cancelled: false };
+    currentSession = session;
+    startVideoSubtitles(session);
+    void runTranslation(elements, session);
   } catch (error) {
     const startFailed: TranslationStartFailedMessage = {
       type: 'TRANSLATION_START_FAILED',
@@ -87,7 +96,7 @@ runOnceInContentScript('__safertranslate_listener_v1', () => {
     (message: ExtensionMessage, _sender, sendResponse) => {
       if (message.type !== 'TRANSLATE_PAGE') return false;
 
-      handleTranslatePage(sendResponse);
+      handleTranslatePage(sendResponse, false); // popup click: the user's own request
 
       // return true — see rules/safari-messaging.md. Safari 17 drops
       // sync sendResponse when a listener returns false.
@@ -98,7 +107,13 @@ runOnceInContentScript('__safertranslate_listener_v1', () => {
   // E2E hooks: URL query flag + window.postMessage. sendResponse is a no-op
   // since there's no message-channel caller in these cases; progress still
   // flows through runtime.sendMessage as normal.
-  setupE2EHooks(window, () => handleTranslatePage(() => { /* no-op */ }));
+  // A page can fire these, so paid providers are refused (pageTriggerGuard.ts).
+  setupE2EHooks(window, () => {
+    void pageTriggerAllowed().then((allowed) => {
+      if (allowed) handleTranslatePage(() => { /* no-op */ }, true);
+      else console.warn('[SaferTranslate] Page-started translation refused for a paid provider');
+    });
+  });
 });
 
 /**
@@ -131,7 +146,10 @@ function describeError(error: unknown): string {
  * with the first real error instead of a deceptive "TRANSLATION_COMPLETE, 0
  * translated" — which previously made a total failure look like success.
  */
-async function runTranslation(elements: { element: HTMLElement; text: string }[]): Promise<void> {
+async function runTranslation(
+  elements: { element: HTMLElement; text: string }[],
+  session: TranslationSession,
+): Promise<void> {
   const startedAt = Date.now();
   let done = 0;
   let translatedCount = 0;
@@ -145,11 +163,14 @@ async function runTranslation(elements: { element: HTMLElement; text: string }[]
 
   try {
     for (let i = 0; i < elements.length; i += BATCH_SIZE) {
+      if (session.cancelled) return; // turned off: the off click already reported
       const batch = elements.slice(i, i + BATCH_SIZE);
       await Promise.all(
         batch.map(async ({ element, text }) => {
           try {
+            if (!(await sessionMayTranslate(session))) throw new Error('translation session stopped or refused');
             const result = await translate(text);
+            if (session.cancelled) return;
             if (result.translatedText && result.translatedText !== text) {
               injectTranslation(element, result.translatedText);
               translatedCount++;
