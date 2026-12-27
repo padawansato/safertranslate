@@ -73,6 +73,18 @@ sleep 1 && \
 pluginkit -e use -i com.padawansato.SaferTranslate.Extension
 ```
 
+### iOS シミュレータ（PoC）
+
+macOS 用 `safari-extension/` とは別の `safari-extension-ios/` に生成する。MyMemory は動作確認済み、local-llm は未対応。
+
+1. `npm run build:safari`
+2. `mv safari-extension-ios ~/.Trash/safari-extension-ios-$(date +%s) 2>/dev/null` → `npm run safari:convert:ios`
+3. `npm run safari:build:ios` — `safari-extension-ios/DerivedData/Build/Products/Debug-iphonesimulator/SaferTranslate.app`
+4. `xcrun simctl install booted <上記 .app>` → `xcrun simctl launch booted com.padawansato.SaferTranslate`
+5. シミュレータの 設定 → アプリ → Safari → 機能拡張 → SaferTranslate を ON、「すべてのウェブサイト」を「許可」（初回のみ。再インストールでは保持される）
+6. `npx serve tests/fixtures -p 3333` → `xcrun simctl openurl booted "http://localhost:3333/sample-page?safertranslate_test=1"`（`sample-page.html?...` は serve の 301 でクエリが落ちるので拡張子なしで開く）
+7. popup は Safari のページメニュー（アドレスバー左）→ SaferTranslate
+
 ### Safari 固有の制約
 
 - **Service Worker で `import()` 不可** — W3C 仕様 ([w3c/ServiceWorker#1585](https://github.com/w3c/ServiceWorker/issues/1585))。local-llm は content script 内で実行

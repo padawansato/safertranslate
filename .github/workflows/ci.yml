@@ -41,7 +41,9 @@ jobs:
 
   e2e:
     name: E2E Tests
-    runs-on: ubuntu-latest
+    # Playwright 1.57.0 は ubuntu-latest (26.04) 未対応。visual 基準を撮った
+    # playwright:v1.57.0-noble と同じ 24.04 に固定する。
+    runs-on: ubuntu-24.04
     needs: [quality, build]
     steps:
       - uses: actions/checkout@v4
