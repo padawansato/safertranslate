@@ -6,6 +6,9 @@
  *                          ↓
  *                        error
  *
+ * done and error are not dead ends: start() begins a new run from either,
+ * because the popup stays open and the same button turns translation off.
+ *
  * Each phase has its own timeout so the popup can tell *where* a translation
  * failed instead of showing a single generic "timeout" error.
  *
@@ -77,6 +80,8 @@ export interface TranslateController {
 export function createTranslateController(deps: ControllerDeps): TranslateController {
   let state: ControllerState = { phase: 'idle' };
   let activeTimer: TimerHandle | undefined;
+  /** Counts start() calls, so a late answer from an earlier run is not mistaken for the current one's. */
+  let runCount = 0;
 
   // Indirection so TypeScript's flow analysis cannot narrow state.phase
   // across a function call — state is mutated via closure side-effects
@@ -114,7 +119,14 @@ export function createTranslateController(deps: ControllerDeps): TranslateContro
 
   return {
     async start(): Promise<void> {
-      if (getPhase() !== 'idle') return;
+      // Only a run in progress blocks a new one. After done/error the popup
+      // is still open (a sheet on iOS), and pressing again is how the user
+      // turns translation off or retries.
+      const phase = getPhase();
+      if (phase === 'reaching' || phase === 'working') return;
+
+      const run = ++runCount;
+      const superseded = (): boolean => run !== runCount || getPhase() !== 'reaching';
 
       transition({ phase: 'reaching', startedAt: deps.now() });
 
@@ -125,8 +137,9 @@ export function createTranslateController(deps: ControllerDeps): TranslateContro
 
       try {
         const response = await deps.sendMessage({ type: 'TRANSLATE_PAGE' });
-        // Terminal state (error/done) may have been reached via timer race.
-        if (getPhase() !== 'reaching') return;
+        // Terminal state (error/done) may have been reached via timer race,
+        // and the user may have started another run since.
+        if (superseded()) return;
 
         const ack = response as IncomingMessage | undefined;
         if (!ack || typeof ack !== 'object' || !('type' in ack)) {
@@ -155,7 +168,7 @@ export function createTranslateController(deps: ControllerDeps): TranslateContro
 
         moveToError(`予期しない応答: ${String(ack.type)}`);
       } catch (error) {
-        if (getPhase() !== 'reaching') return;
+        if (superseded()) return;
         const message = error instanceof Error ? error.message : String(error);
         moveToError(message);
       }
