@@ -163,6 +163,9 @@ body {
   border: 1px solid #ccc;
   border-radius: 4px;
   background: white;
+  /* iOS Safari draws submit buttons with white text by default, which is
+     invisible on this white background. */
+  color: #333;
   cursor: pointer;
 }
 
