@@ -109,6 +109,28 @@ describe('content script — message handling contract', () => {
     expect(result).toBe(true);
   });
 
+  it('stops the running translation loop when turned off', async () => {
+    const extractor = await import('@/content/textExtractor');
+    const domInjector = await import('@/content/domInjector');
+    const translator = await import('@/services/translator');
+    const fakeElements = Array.from({ length: 12 }, (_, i) => ({
+      element: document.createElement('p'),
+      text: `text ${i}`,
+    }));
+    vi.mocked(extractor.extractTranslatableElements).mockReturnValueOnce(fakeElements);
+
+    await loadContentScript();
+    const listener = getRegisteredListener();
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn()); // on: first batch of 5 goes out
+    await vi.waitFor(() => expect(translator.translate).toHaveBeenCalledTimes(5));
+
+    vi.mocked(domInjector.hasTranslations).mockReturnValueOnce(true);
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn()); // off, while 7 elements are still queued
+    await new Promise((resolve) => setTimeout(resolve, 500)); // longer than the batch delay
+
+    expect(translator.translate).toHaveBeenCalledTimes(5);
+  });
+
   it('returns false for unrelated messages so other listeners can handle them', async () => {
     await loadContentScript();
     const listener = getRegisteredListener();

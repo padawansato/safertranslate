@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { pageTriggerAllowed, sessionMayTranslate, setSessionPageStarted } from '@/content/pageTriggerGuard';
+import { pageTriggerAllowed, sessionMayTranslate } from '@/content/pageTriggerGuard';
 
 const storageGet = chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>;
 
@@ -40,20 +40,25 @@ describe('pageTriggerAllowed', () => {
 describe('sessionMayTranslate', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    setSessionPageStarted(false);
   });
 
   it('stops a page-started session once the provider becomes a paid one', async () => {
-    setSessionPageStarted(true);
+    const session = { pageStarted: true, cancelled: false };
     storageGet.mockResolvedValue({ settings: { provider: 'mymemory' } });
-    expect(await sessionMayTranslate()).toBe(true);
+    expect(await sessionMayTranslate(session)).toBe(true);
     storageGet.mockResolvedValue({ settings: { provider: 'openrouter' } }); // switched mid-session
-    expect(await sessionMayTranslate()).toBe(false);
+    expect(await sessionMayTranslate(session)).toBe(false);
   });
 
-  it('never blocks a session the user started from the popup', async () => {
+  it('never blocks a running session the user started from the popup', async () => {
     storageGet.mockResolvedValue({ settings: { provider: 'openrouter' } });
-    expect(await sessionMayTranslate()).toBe(true);
+    expect(await sessionMayTranslate({ pageStarted: false, cancelled: false })).toBe(true);
     expect(storageGet).not.toHaveBeenCalled();
+  });
+
+  it('refuses any cancelled session, whoever started it', async () => {
+    storageGet.mockResolvedValue({ settings: { provider: 'mymemory' } });
+    expect(await sessionMayTranslate({ pageStarted: false, cancelled: true })).toBe(false);
+    expect(await sessionMayTranslate({ pageStarted: true, cancelled: true })).toBe(false);
   });
 });
