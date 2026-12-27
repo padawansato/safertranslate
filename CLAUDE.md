@@ -120,6 +120,13 @@ pluginkit -e use -i com.padawansato.SaferTranslate.Extension
 - 無料、APIキー不要
 - レート制限: 1000語/日（匿名）
 
+### OpenRouter provider
+
+- API キーとモデルはポップアップで設定。`chrome.storage.local` の `openrouter` キーに保存（`settings` とは別）。
+- リクエストは必ず Background SW から送る（`src/background/openrouterRelay.ts`）。Content Script は `OPENROUTER_TRANSLATE` メッセージを送るだけで、キーを読まない。
+- 字幕は `translateEach()` で複数行を1リクエストにまとめる。本文翻訳は未対応（1要素1リクエスト）。
+- E2E: `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 npx playwright test tests/e2e/openrouter-subtitles.test.ts`（SW の通信を Playwright が差し替えるので、実 API・実キー不要）。
+
 ### test-stub provider
 
 - CI / 高速イテレーション用。ネットワークもモデル DL も使わない。

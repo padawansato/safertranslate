@@ -5,6 +5,7 @@
 
 import { runtime, hasOffscreenSupport } from '@/lib/browser';
 import { getSettings } from '@/services/settings';
+import { answerOpenRouterTranslate } from './openrouterRelay';
 
 let creatingOffscreen: Promise<void> | null = null;
 
@@ -100,6 +101,11 @@ runtime.onMessage.addListener((message, sender, sendResponse) => {
   const fromOffscreen = senderUrl.includes('offscreen');
 
   if (fromOffscreen) return false;
+
+  if (message.type === 'OPENROUTER_TRANSLATE') {
+    answerOpenRouterTranslate(message, sender as { id?: string }, sendResponse);
+    return true;
+  }
 
   // Prefetch request from the popup (provider switched to local-llm). Kick off
   // the background model download; no response needed.

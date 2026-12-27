@@ -12,6 +12,8 @@ import { chromeMock } from '../setup';
 // Mocks for content script dependencies.
 vi.mock('@/services/translator', () => ({
   translate: vi.fn(async (text: string) => ({ translatedText: `[ja] ${text}` })),
+  translateEach: vi.fn(async (texts: string[]) => texts.map((text) => `[ja] ${text}`)),
+  batchSizeHint: vi.fn(async () => 1),
 }));
 vi.mock('@/content/textExtractor', () => ({
   extractTranslatableElements: vi.fn(() => []),
