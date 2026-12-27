@@ -239,6 +239,63 @@ describe('content script — message handling contract', () => {
     );
   });
 
+  it('starts translating again on the first click after every element failed', async () => {
+    // e.g. no API key yet: the user fixes the setting and presses the button
+    // again. That press must retry, not count as the "off" click.
+    const extractor = await import('@/content/textExtractor');
+    const translator = await import('@/services/translator');
+    const fakeElements = Array.from({ length: 3 }, (_, i) => ({
+      element: document.createElement('p'),
+      text: `text ${i}`,
+    }));
+    vi.mocked(extractor.extractTranslatableElements).mockReturnValue(fakeElements);
+    vi.mocked(translator.translate).mockRejectedValue({ code: 'OPENROUTER_NO_KEY', message: 'no key' });
+
+    await loadContentScript();
+    const listener = getRegisteredListener();
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn());
+    await vi.waitFor(() => {
+      expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'TRANSLATION_FAILED' }),
+      );
+    });
+
+    const sendResponse = vi.fn();
+    listener({ type: 'TRANSLATE_PAGE' }, {}, sendResponse);
+
+    expect(sendResponse).toHaveBeenCalledWith({ type: 'TRANSLATION_STARTED', total: 3 });
+  });
+
+  it('a run that was turned off and replaced cannot fail the newer run', async () => {
+    const extractor = await import('@/content/textExtractor');
+    const translator = await import('@/services/translator');
+    const video = await import('@/content/video');
+    const fakeElements = Array.from({ length: 3 }, (_, i) => ({
+      element: document.createElement('p'),
+      text: `text ${i}`,
+    }));
+    vi.mocked(extractor.extractTranslatableElements).mockReturnValue(fakeElements);
+    const rejectRequest: ((reason: unknown) => void)[] = [];
+    vi.mocked(translator.translate).mockImplementation(
+      () => new Promise((_, reject) => rejectRequest.push(reject)),
+    );
+
+    await loadContentScript();
+    const listener = getRegisteredListener();
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn()); // on: 3 requests go out and hang
+    await vi.waitFor(() => expect(translator.translate).toHaveBeenCalledTimes(3));
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn()); // off
+    listener({ type: 'TRANSLATE_PAGE' }, {}, vi.fn()); // on again: a new run
+
+    rejectRequest.slice(0, 3).forEach((reject) => reject({ code: 'TIMEOUT', message: 'late' }));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // let the first run finish
+
+    expect(video.isVideoSubtitlesActive()).toBe(true);
+    expect(chromeMock.runtime.sendMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'TRANSLATION_FAILED' }),
+    );
+  });
+
   it('sends TRANSLATION_START_FAILED if element extraction throws', async () => {
     const extractor = await import('@/content/textExtractor');
     vi.mocked(extractor.extractTranslatableElements).mockImplementationOnce(() => {

@@ -29,6 +29,14 @@ type SendResponseFn = (response: ExtensionMessage) => void;
 /** The session now running, if any (see pageTriggerGuard.ts). */
 let currentSession: TranslationSession | undefined;
 
+/** Stop the current run and take everything it put on the page back off. */
+function turnOff(): void {
+  if (currentSession) currentSession.cancelled = true; // stops its loops too
+  currentSession = undefined;
+  removeAllTranslations();
+  stopVideoSubtitles();
+}
+
 /**
  * Core TRANSLATE_PAGE handler, shared by the runtime message listener and
  * the E2E hooks. The second-click "remove translations" behavior and the
@@ -41,10 +49,7 @@ function handleTranslatePage(sendResponse: SendResponseFn, pageStarted: boolean)
     // may have video subtitles running with no translated text at all.
     if (hasTranslations() || isVideoSubtitlesActive()) {
       console.log('[SaferTranslate] Removing existing translations');
-      if (currentSession) currentSession.cancelled = true; // stops its loops too
-      currentSession = undefined;
-      removeAllTranslations();
-      stopVideoSubtitles();
+      turnOff();
       const ack: TranslationStartedMessage = { type: 'TRANSLATION_STARTED', total: 0 };
       sendResponse(ack);
       const complete: TranslationCompleteMessage = {
@@ -191,10 +196,14 @@ async function runTranslation(
       }
     }
 
+    // Turned off or replaced during the last batch: that click already
+    // reported, and a late result here would land on the newer run.
+    if (session.cancelled) return;
+
     // Every element errored → the provider is broken, not "done with 0 results".
     // Surface it as a failure so the popup shows the real error.
     if (total > 0 && failedCount === total) {
-      emitFailure(firstError ?? 'すべての要素で翻訳に失敗しました');
+      failRun(firstError ?? 'すべての要素で翻訳に失敗しました');
       console.error(`[SaferTranslate] All ${total} elements failed: ${firstError}`);
       return;
     }
@@ -207,18 +216,23 @@ async function runTranslation(
     void runtime.sendMessage(complete);
     console.log(`[SaferTranslate] Translated ${translatedCount} / ${total} elements (${failedCount} failed)`);
   } catch (error) {
-    emitFailure(describeError(error));
+    if (!session.cancelled) failRun(describeError(error));
   }
 }
 
-/** Emit a TRANSLATION_FAILED event for the translate phase. */
-function emitFailure(error: string): void {
+/**
+ * Report a failed run and switch the page back off. Without this the subtitle
+ * observer the run started keeps counting as "on", so the user's next click
+ * would turn translation off instead of retrying.
+ */
+function failRun(error: string): void {
   const failed: TranslationFailedMessage = {
     type: 'TRANSLATION_FAILED',
     error,
     phase: 'translate',
   };
   void runtime.sendMessage(failed);
+  turnOff();
 }
 
 function emitProgress(done: number, total: number, phase: 'model' | 'translate'): void {
