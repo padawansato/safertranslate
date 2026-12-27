@@ -83,6 +83,8 @@ test.beforeAll(async () => {
     await chrome.storage.local.set({
       settings: { provider: 'openrouter' },
       openrouter: { apiKey, model: 'e2e/model' },
+      // Page-started translation is refused for paid providers without this.
+      e2eAllowPaidProvider: true,
     });
   }, FAKE_KEY);
   await helper.close();

@@ -17,6 +17,7 @@ import { injectTranslation, removeAllTranslations, hasTranslations } from './dom
 import { runtime } from '@/lib/browser';
 import { runOnceInContentScript } from '@/lib/singletonContentScript';
 import { setupE2EHooks } from './e2e-hooks';
+import { pageTriggerAllowed } from './pageTriggerGuard';
 import { startVideoSubtitles, stopVideoSubtitles, isVideoSubtitlesActive } from './video';
 import './styles.css';
 
@@ -98,7 +99,13 @@ runOnceInContentScript('__safertranslate_listener_v1', () => {
   // E2E hooks: URL query flag + window.postMessage. sendResponse is a no-op
   // since there's no message-channel caller in these cases; progress still
   // flows through runtime.sendMessage as normal.
-  setupE2EHooks(window, () => handleTranslatePage(() => { /* no-op */ }));
+  // A page can fire these, so paid providers are refused (pageTriggerGuard.ts).
+  setupE2EHooks(window, () => {
+    void pageTriggerAllowed().then((allowed) => {
+      if (allowed) handleTranslatePage(() => { /* no-op */ });
+      else console.warn('[SaferTranslate] Page-started translation refused for a paid provider');
+    });
+  });
 });
 
 /**
